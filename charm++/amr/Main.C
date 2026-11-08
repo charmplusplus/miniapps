@@ -23,6 +23,13 @@ int min_depth, max_depth;
 int max_iterations, refine_frequency;
 int lb_freq;//load balancing frequency
 
+// Stress-test options (see usage()).
+enum { PLACE_HASH, PLACE_RANDOM, PLACE_ONEPE };
+int place_mode = PLACE_HASH;
+int hop_every = 0;
+static const char *write_check = NULL, *expect_check = NULL;
+static int watchdog_s = 0;
+
 const char amrRevision[] = INQUOTES(AMR_REVISION);
 
 float xmin, xmax, ymin, ymax, zmin, zmax;
@@ -34,16 +41,55 @@ float tmax, t, dt, cfl;
 
 float start_time, end_time;
 
+static void usage(const char *prog) {
+  CkPrintf("Usage: %s [options] max_depth block_size iterations lb_freq [array_dim]\n"
+           "  -place hash|random|onepe  initial and refined block placement (default hash)\n"
+           "  -hop N           every N iterations each block migrates to a pseudo-random PE\n"
+           "  -write-check F   write the end-of-run mesh and solution summary to F\n"
+           "  -expect-check F  abort unless the summary matches the one in F\n"
+           "  -watchdog S      abort if the run has not finished after S seconds\n", prog);
+  CkAbort("bad arguments");
+}
+
+static void watchdogAbort(void *, double) {
+  CkAbort("amr: watchdog: the run did not finish within %d s (hang?)", watchdog_s);
+}
+
+// Ask every block for its state, then abort 3 s later.
+static void watchdogExpired(void *, double) {
+  CkPrintf("amr: watchdog: no end after %d s; block states follow\n", watchdog_s);
+  qtree.report();
+  CcdCallFnAfter(watchdogAbort, NULL, 3000.0);
+}
+
 Main::Main(CkArgMsg* m){
   ckout<<"Running amr code revision: "<<amrRevision<<endl;
 
   mainProxy = thisProxy;
   iterations = 0;
 
-  if(m->argc < 5){
-    ckout << "Usage: " << m->argv[0] << "[max_depth] [block_size] [iterations] [lb_freq] [array_dim]?" << endl; 
-    CkExit();
+  // Remove the options, leaving the positional arguments in m->argv.
+  int na = 1;
+  for (int i = 1; i < m->argc; i++) {
+    const char *a = m->argv[i];
+    bool hasValue = i + 1 < m->argc;
+    if (!strcmp(a, "-place") && hasValue) {
+      const char *v = m->argv[++i];
+      if (!strcmp(v, "hash")) place_mode = PLACE_HASH;
+      else if (!strcmp(v, "random")) place_mode = PLACE_RANDOM;
+      else if (!strcmp(v, "onepe")) place_mode = PLACE_ONEPE;
+      else usage(m->argv[0]);
+    } else if (!strcmp(a, "-hop") && hasValue) hop_every = atoi(m->argv[++i]);
+    else if (!strcmp(a, "-write-check") && hasValue) write_check = m->argv[++i];
+    else if (!strcmp(a, "-expect-check") && hasValue) expect_check = m->argv[++i];
+    else if (!strcmp(a, "-watchdog") && hasValue) watchdog_s = atoi(m->argv[++i]);
+    else if (a[0] == '-') usage(m->argv[0]);
+    else m->argv[na++] = m->argv[i];
   }
+  m->argc = na;
+
+  if(m->argc < 5) usage(m->argv[0]);
+  if (watchdog_s > 0) CcdCallFnAfter(watchdogExpired, NULL, watchdog_s * 1000.0);
 
   if (m->argc >= 6) array_height = array_width = array_depth = atoi(m->argv[5]);
   else array_height = array_width = array_depth = 128;
@@ -146,6 +192,63 @@ void Main::startMeshGeneration() {
 
 void Main::terminate(){
   ckout << "simulation time: " << CkWallTimer() - start_time << " s" << endl;
+  qtree.reportMesh();
+}
+
+// The leaves must tile the domain exactly once, and the tree must be whole:
+// each refinement turns one leaf into an interior node with 8 leaf children.
+void Main::meshReport(int n, double *v) {
+  leaves = v[0];
+  interior = v[1];
+  double roots = num_chares;
+  double volume = roots * pow(8.0, max_depth - min_depth);
+  char summary[512];
+  int len = snprintf(summary, sizeof(summary),
+                     "leaves %.0f interior %.0f mass %.12e moments %.12e %.12e %.12e depths",
+                     v[0], v[1], v[3], v[4], v[5], v[6]);
+  for (int d = 0; d < 11; d++)
+    len += snprintf(summary + len, sizeof(summary) - len, " %.0f", v[7 + d]);
+  CkPrintf("amr check: %s\n", summary);
+
+  if (v[2] != volume)
+    CkAbort("amr check: the leaves cover %.0f of %.0f volume units", v[2], volume);
+  if (leaves != roots + 7 * interior)
+    CkAbort("amr check: %.0f leaves and %.0f interior blocks do not form %d octrees",
+            leaves, interior, num_chares);
+
+  if (write_check) {
+    FILE *f = fopen(write_check, "w");
+    if (!f) CkAbort("amr check: cannot write %s", write_check);
+    fprintf(f, "%s\n", summary);
+    fclose(f);
+  }
+  if (expect_check) {
+    FILE *f = fopen(expect_check, "r");
+    if (!f) CkAbort("amr check: cannot read %s", expect_check);
+    double e[18];
+    int got = fscanf(f, "leaves %lf interior %lf mass %lf moments %lf %lf %lf depths",
+                     &e[0], &e[1], &e[3], &e[4], &e[5], &e[6]);
+    for (int d = 0; d < 11 && got == 6 + d; d++) got += fscanf(f, "%lf", &e[7 + d]);
+    fclose(f);
+    if (got != 17) CkAbort("amr check: %s is not a summary", expect_check);
+    for (int d = 0; d < 11; d++)
+      if (e[7 + d] != v[7 + d]) CkAbort("amr check: depth %d has %.0f leaves, expected %.0f", d, v[7 + d], e[7 + d]);
+    if (e[0] != v[0] || e[1] != v[1]) CkAbort("amr check: the mesh differs from %s", expect_check);
+    for (int i = 3; i <= 6; i++)
+      if (fabs(v[i] - e[i]) > 1e-9 * fabs(e[i]))
+        CkAbort("amr check: solution summary %d is %.12e, expected %.12e", i, v[i], e[i]);
+    CkPrintf("amr check: matches %s\n", expect_check);
+  }
+  ppc.reportCounts();
+}
+
+// Every block inserted and not destroyed must still exist, once.
+void Main::countReport(int n, double *v) {
+  double expected = num_chares + v[0] - v[1];
+  CkPrintf("amr check: %.0f blocks inserted by refinement, %.0f destroyed by coarsening\n", v[0], v[1]);
+  if (leaves + interior != expected)
+    CkAbort("amr check: %.0f blocks exist, expected %.0f", leaves + interior, expected);
+  CkPrintf("amr check: passed\n");
   ppc.reduceWorkUnits();
 }
 
@@ -167,6 +270,12 @@ struct AdvMap : public CBase_AdvMap {
   int procNum(int arrayHdl, const CkArrayIndex& i) {
     int numPes = CkNumPes();
     const OctIndex& idx = *reinterpret_cast<const OctIndex*>(i.data());
+    if (place_mode == PLACE_ONEPE) return numPes - 1;
+    if (place_mode == PLACE_RANDOM) {
+      // A child usually lands on a different PE from its parent.
+      unsigned long long h = (((unsigned long long)idx.bitVector << 8) | idx.nbits) * GOLDEN_RATIO_PRIME_64;
+      return int((h >> 29) % numPes);
+    }
     int baseBits = 8;
 
     unsigned long long val = idx.bitVector >> (sizeof(unsigned int)*8 - baseBits);

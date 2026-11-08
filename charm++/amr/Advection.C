@@ -28,6 +28,7 @@ extern float vx, vy, vz;
 extern float apx, anx, apy, any, apz, anz;
 extern float tmax, t, dt, cfl;
 extern int max_iterations, refine_frequency, lb_freq;
+extern int place_mode, hop_every;
 //extern bool inInitialMeshGenerationPhase;
 #define inInitialMeshGenerationPhase (meshGenIterations <= max_depth)
 
@@ -200,7 +201,7 @@ inline bool getOctantRange(int octant,
 }
 
 AdvectionGroup::AdvectionGroup()
-  :workUnitCount(0)
+  :workUnitCount(0), inserted(0), destroyed(0)
 {
   delu = new float***[numDims];
   delua = new float***[numDims];
@@ -219,7 +220,7 @@ AdvectionGroup::AdvectionGroup()
   }
 }
 
-AdvectionGroup::AdvectionGroup(CkMigrateMessage* m): CBase_AdvectionGroup(m){
+AdvectionGroup::AdvectionGroup(CkMigrateMessage* m): CBase_AdvectionGroup(m), inserted(0), destroyed(0){
   delu = new float***[numDims];
   delua = new float***[numDims];
 
@@ -245,6 +246,12 @@ void AdvectionGroup::incrementWorkUnitCount(int iterations) {
     maxLoad[iterations] += 1;
     avgLoad[iterations] += 1;
   }
+}
+
+void AdvectionGroup::reportCounts() {
+  double v[2] = {double(inserted), double(destroyed)};
+  contribute(sizeof(v), v, CkReduction::sum_double,
+             CkCallback(CkReductionTarget(Main, countReport), mainProxy));
 }
 
 void AdvectionGroup::reduceWorkUnits() {
@@ -485,15 +492,19 @@ void Advection::pup(PUP::er &p){
   p|nChildDataRecvd;
   p|phase1Over;
 
-  if(p.isUnpacking()){
-    mem_allocate_all();
-    //resetMeshRestructureData();
-  }
+  // Only leaves hold block data: refine() frees it, and the destructor frees
+  // it only for a leaf.
+  if (isLeaf) {
+    if(p.isUnpacking()){
+      mem_allocate_all();
+      //resetMeshRestructureData();
+    }
 
-  PUParray(p, u, (block_width+2)*(block_height+2)*(block_depth+2));
-  PUParray(p, x, block_width+2);
-  PUParray(p, y, block_height+2);
-  PUParray(p, z, block_depth+2);
+    PUParray(p, u, (block_width+2)*(block_height+2)*(block_depth+2));
+    PUParray(p, x, block_width+2);
+    PUParray(p, y, block_height+2);
+    PUParray(p, z, block_depth+2);
+  }
 
   p|iterations;
   p|meshGenIterations;
@@ -1222,6 +1233,7 @@ void Advection::doPhase2(){
     }
     VB(logfile << "coarsening .. sending data to parent " << meshGenIterations << std::endl;);
     thisProxy(parent).recvChildData(meshGenIterations, thisIndex.getOctant(), myt, mydt, meshGenIterations, iterations, child_u, neighbors, uncleDecisions);
+    ppc.ckLocalBranch()->destroyed++;
     thisProxy[thisIndex].ckDestroy();
     //thisProxy.doneInserting();
     return;
@@ -1294,9 +1306,12 @@ void Advection::updateMeshState(){
   else if(isRefined && !isGrandParent() && !parentHasAlreadyMadeDecision){
     VB(logfile << thisIndex.getIndexString().c_str() << " setting isRefined to false "
           << isRefined << " " << isGrandParent() << " " << parentHasAlreadyMadeDecision << std::endl;);
+    // Becoming a leaf again: allocate the block before anything can pack it,
+    // then collect the children's data. wait4ChildData has when clauses, so
+    // it must be called through the proxy.
+    mem_allocate_all();
     isRefined = false;
-    //set up the sdag for receving child data
-    wait4ChildData();
+    thisProxy[thisIndex].wait4ChildData();
     return;
   }
 
@@ -1462,6 +1477,7 @@ void Advection::refineChild(unsigned int sChild, int xstart, int xend, int ystar
   VB(logfile << thisIndex.getIndexString().c_str() << " isRefined = " << isRefined << std::endl; 
   logfile << thisIndex.getIndexString().c_str() << " inserting " << child.getIndexString().c_str() << std::endl;);
   thisProxy(child).insert(dx/2, dy/2, dz/2, myt, mydt, xmin, ymin, zmin, meshGenIterations, iterations, refined_u, neighbors);
+  ppc.ckLocalBranch()->inserted++;
 }
 
 void Advection::refine(){
@@ -1596,6 +1612,52 @@ void Advection::ResumeFromSync() {
   if(isLeaf)
     ppc.ckLocalBranch()->incrementWorkUnitCount(iterations);
   startPhase2(meshGenIterations);
+}
+
+// End-of-run check: each block reports {leaf, interior, leaf volume in units
+// of a max_depth block, mass, x/y/z moments of mass, leaves per depth...}.
+void Advection::reportMesh() {
+  const int nv = 7 + 11;  // max_depth < 11
+  double v[nv] = {0};
+  int d = thisIndex.getDepth();
+  if (isLeaf) {
+    v[0] = 1;
+    v[2] = pow(8.0, max_depth - d);
+    double dv = double(dx) * dy * dz;
+    for (int i = 1; i <= block_width; i++)
+      for (int j = 1; j <= block_height; j++)
+        for (int k = 1; k <= block_depth; k++) {
+          double m = u[index(i, j, k)] * dv;
+          v[3] += m;
+          v[4] += m * x[i];
+          v[5] += m * y[j];
+          v[6] += m * z[k];
+        }
+    v[7 + d] = 1;
+  } else {
+    v[1] = 1;
+  }
+  contribute(sizeof(v), v, CkReduction::sum_double,
+             CkCallback(CkReductionTarget(Main, meshReport), mainProxy));
+}
+
+// Watchdog dump: one line per block.
+void Advection::report() {
+  CkPrintf("amr block %s depth %d pe %d leaf %d iter %d meshgen %d phase1Over %d decision %d childData %d\n",
+           thisIndex.getIndexString().c_str(), thisIndex.getDepth(), CkMyPe(), int(isLeaf),
+           iterations, meshGenIterations, int(phase1Over), int(decision), nChildDataRecvd);
+}
+
+void Advection::hop(int pe) {
+  if (pe != CkMyPe()) migrateMe(pe);
+}
+
+// A PE that depends only on the block and the iteration, so every run with
+// the same arguments moves the same blocks to the same places.
+int Advection::hopTarget() {
+  unsigned long long h = (((unsigned long long)thisIndex.bitVector << 8) | thisIndex.nbits)
+                         * 0x9e3779b97f4a7c15ULL + (unsigned long long)iterations * 0xbf58476d1ce4e5b9ULL;
+  return int((h >> 33) % CkNumPes());
 }
 
 bool Advection::isRoot(){

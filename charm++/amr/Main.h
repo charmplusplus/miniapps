@@ -14,6 +14,10 @@ class Main: public CBase_Main {
   void terminate();
   void startMeshGeneration();
   void totalWorkUnits(int total);
+  void meshReport(int n, double *v);
+  void countReport(int n, double *v);
+
+  double leaves, interior;  // from meshReport, checked in countReport
 };
 
 #endif

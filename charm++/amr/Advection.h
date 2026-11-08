@@ -197,6 +197,10 @@ class Advection: public CBase_Advection/*, public AdvTerm */{
   /*Load Balancing functions*/
   void startLdb();
   void ResumeFromSync();
+  void reportMesh();
+  void report();
+  void hop(int pe);
+  int hopTarget();
   void UserSetLBLoad() { setObjTime((isRefined?0:1)); }
 
   bool isRoot();
@@ -243,6 +247,11 @@ class AdvectionGroup : public CBase_AdvectionGroup {
 
   void reduceWorkUnits();
   void meshGenerationPhaseIsOver();
+
+  // Blocks inserted (refinement) and destroyed (coarsening) on this PE, for
+  // the element count check at the end.
+  int inserted, destroyed;
+  void reportCounts();
 };
 
 extern CProxy_AdvectionGroup ppc;

@@ -40,6 +40,8 @@ mainmodule Main{
   readonly int max_iterations;
   readonly int refine_frequency;
   readonly int lb_freq;
+  readonly int place_mode;
+  readonly int hop_every;
 
   //initproc TurnManualLBOn();
   readonly CProxy_AdvectionGroup ppc;
@@ -50,6 +52,8 @@ mainmodule Main{
     entry void terminate();
     entry void startMeshGeneration();
     entry [reductiontarget] void totalWorkUnits(int total);
+    entry [reductiontarget] void meshReport(int n, double v[n]);
+    entry [reductiontarget] void countReport(int n, double v[n]);
   };
 
   group [migratable] AdvMap : CkArrayMap {
@@ -65,6 +69,7 @@ module Advection{
   group [migratable] AdvectionGroup{
     entry AdvectionGroup();
     entry void reduceWorkUnits();
+    entry void reportCounts();
     entry void meshGenerationPhaseIsOver();
     entry void incrementWorkUnitCount(int);
     entry void recvChildLogs(map<int, pair<float, float> > peQdtimes, 
@@ -143,6 +148,9 @@ module Advection{
         std::map<OctIndex, Neighbor> neighbors,
 				std::map<OctIndex, Decision> uncleDecisions);
     entry void startLdb();
+    entry void reportMesh();
+    entry void report();
+    entry void hop(int pe);
     entry void phase1Finish() {
      serial{
       //inform everybody that phase 1 is over
@@ -282,6 +290,7 @@ module Advection{
         if ((myt + mydt) >= tmax )
           mydt = tmax - myt;
 
+        if (hop_every > 0 && iterations % hop_every == 0) thisProxy[thisIndex].hop(hopTarget());
         if(iterations % refine_frequency == 0) thisProxy[thisIndex].doRemeshing();//time to do remeshing
         else thisProxy[thisIndex].doComputationStep();
       }
@@ -324,7 +333,6 @@ module Advection{
     };
 
     entry void wait4ChildData(){
-      serial{mem_allocate_all();}
       for(ichild=0; ichild<NUM_CHILDREN; ichild++){
           serial{VB(logfile << "waiting for child data " << meshGenIterations << std::endl;);}
           when recvChildData[meshGenIterations](int iter, int a, float b, float c, int d, int e, 
