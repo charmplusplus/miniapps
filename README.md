@@ -20,13 +20,30 @@ stress tests of the runtime. They are described at
 
 Each was imported with its history from the repository of the same name under
 <https://github.com/UIUC-PPL> in November 2026. The imported commits keep their
-original paths, so `git log -- miniapps/charm++/<name>` shows only the import
-merge; `git log <merge>^2` shows the history before it. `examples/charm++/leanmd` is an older, simpler version of LeanMD.
+original paths, so `git log -- charm++/<name>` shows only the import merge;
+`git log <merge>^2` shows the history before it. Charm++'s own
+`examples/charm++/leanmd` is an older, simpler version of LeanMD.
+
+## Building and testing
+
+The Makefiles expect to sit in a Charm++ build directory, at
+`<build>/miniapps/charm++/<name>`, and find `charmc` and `testrun` there.
+Charm++ includes this repository as a git submodule at `miniapps/`, which a
+plain clone does not fetch. To use it:
+
+```
+git submodule update --init miniapps     # in the charm source tree
+make -C <build>                          # mirrors miniapps/ into the build directory
+make -C <build>/tmp test-miniapps        # or: make -C <build>/miniapps test
+```
+
+`make test` in a mini-application's directory runs its short test; the ones
+that need an external library skip when it is missing.
 
 ## Licenses
 
-Everything here is under the Charm++ license (`LICENSE` at the top of the
-repository), except:
+Everything here is under the Charm++ license (`LICENSE`, the Apache License 2.0, as
+for Charm++ itself), except:
 
 - `charm++/hpccg`: the files carrying the Sandia Corporation copyright are
   under the GNU Lesser General Public License, version 2.1 or later
