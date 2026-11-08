@@ -44,13 +44,10 @@ test: leanmd
 	$(call run, +p4 ./leanmd -place away -migratable-cells 5 5 3 20 5 5 +balancer RotateLB)
 	$(call run, +p4 ./leanmd -hop between -hopevery 2 -place random 5 5 3 20 1000 1000)
 	$(call run, +p4 ./leanmd -hop computes -hopevery 2 5 5 3 20 1000 1000)
-
-# Known failures (each hangs; the program aborts after 60 s): cells (the
-# section roots) migrating while their contributions are in flight, and
-# migrating twice in a row (charm #4132).
-test-known-failures: leanmd
-	$(call run, +p4 ./leanmd -hop inflight -hopevery 3 5 5 3 30 1000 1000)
-	$(call run, +p4 ./leanmd -hop twice -hopevery 3 5 5 3 30 1000 1000)
+# Section roots migrating with contributions in flight, and twice in a row;
+# these hang on Charm++ without charm #4181, #4185 and #4188 (#4132).
+	$(call run, +p4 ./leanmd -hop inflight -hopevery 1 -place random 5 5 3 20 1000 1000)
+	$(call run, +p4 ./leanmd -hop twice -hopevery 3 5 5 3 20 1000 1000)
 
 clean:
 	rm -f *.decl.h *.def.h *.o leanmd leanmd-ft leanmd.prj charmrun
