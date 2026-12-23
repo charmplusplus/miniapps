@@ -39,11 +39,20 @@ all test:
 else
 all: $(TARGET) gen plummer
 
-# 10,000 Plummer-sphere particles, 100 tree pieces, 50 iterations. No
-# result check: the program prints the energy but checks nothing.
+# 10,000 Plummer-sphere particles in about 121 tree pieces (-ppc=150), so
+# that with +p4 every PE holds pieces. First a result check: the numbers of
+# particle-node and particle-particle interactions of one iteration are the
+# same on 1 PE and on 4 PEs, since both walk the same global tree. A node
+# used twice or a remote bucket whose particles are not fetched changes them.
+# Then 50 iterations on 4 PEs.
+RUNOPTS = -in=particles.bin -p=140 -ppc=150
+STATS = sed -n 's/.*\(node inter [0-9]* part inter [0-9]*\).*/\1/p'
 test: all
 	./plummer 10000 particles.bin
-	$(call run, +p4 ./barnes -in=particles.bin -p=100 -killat=50)
+	$(call run, +p1 ./barnes $(RUNOPTS) -killat=1) | $(STATS) > stats.p1
+	$(call run, +p4 ./barnes $(RUNOPTS) -killat=1) | $(STATS) > stats.p4
+	test -s stats.p1 && cmp stats.p1 stats.p4
+	$(call run, +p4 ./barnes $(RUNOPTS) -killat=50)
 
 $(TARGET): $(OBJECTS) Makefile.dep 
 	$(CHARMC) -o $(TARGET) $(LDFLAGS) $(OBJECTS)
@@ -74,4 +83,4 @@ include Makefile.dep
 endif
 
 clean:
-	rm -f core* $(OBJECTS) *~ $(TARGET) *.decl.h *.def.h charmrun conv-host gen plummer plummer.o gen_util.o particles.bin
+	rm -f core* $(OBJECTS) *~ $(TARGET) *.decl.h *.def.h charmrun conv-host gen plummer plummer.o gen_util.o particles.bin stats.p1 stats.p4

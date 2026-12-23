@@ -66,6 +66,7 @@ mainmodule barnes {
     entry void receiveHistogram(CkReductionMsg *msg);
     entry void receiveSplitters(SplitterMsg *msg);
     entry void sendParticles(RangeMsg *msg);
+    entry void processSubmitted();
     entry void receiveMoments(MomentsMsg *msg);
 
     entry void recvParticles(ParticleReplyMsg *msg);

@@ -192,6 +192,7 @@ class DataManager : public CBase_DataManager {
   void recvNode(NodeReplyMsg *msg);
 
   void recvUnivBoundingBox(CkReductionMsg *msg);
+  void processSubmitted();
 
   void quiescence();
 

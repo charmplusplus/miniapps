@@ -32,7 +32,7 @@ Particle *testdata(int nbody)
    Particle *cp;
    Real tmp;
 
-   Particle *bodytab = new Particle[nbody * sizeof(Particle)];
+   Particle *bodytab = new Particle[nbody];
    assert(bodytab != NULL);
 
    rsc = 9 * PI / 16;
