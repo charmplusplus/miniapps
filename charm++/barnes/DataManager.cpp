@@ -24,6 +24,11 @@ void copyMomentsToNode(Node<ForceData> *node, const MomentsExchangeStruct &mes){
   node->data.moments = mes.moments;
   node->data.box = mes.box;
   NodeType type = mes.type;
+  // A leaf built on this PE points into myParticles, with a count of 0 when
+  // none of this PE's particles are in it. Traversal::processLeaf requests
+  // the particles of a RemoteBucket only when its pointer is NULL, so clear
+  // it, as Node::deserialize does for nodes received from another PE.
+  node->setParticles(NULL,0);
   node->setType(Node<ForceData>::makeRemote(type));
 }
 
@@ -384,8 +389,14 @@ void DataManager::submitParticles(CkVec<ParticleMsg*> *vec, int numParticles, Tr
   myNumParticles += numParticles;
   if(submittedParticles.length() == numLocalTreePieces &&
      haveRanges){
-    processSubmittedParticles();
+    // Sent as a message to this branch, so that the load balancer does not
+    // charge the PE's tree build to the piece that submitted last.
+    thisProxy[CkMyPe()].processSubmitted();
   }
+}
+
+void DataManager::processSubmitted(){
+  processSubmittedParticles();
 }
 
 void DataManager::processSubmittedParticles(){

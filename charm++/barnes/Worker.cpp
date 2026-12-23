@@ -124,6 +124,15 @@ int TraversalWorker::work(Node<ForceData> *node){
     return 1;
   }
 
+  // Both walks keep a Boundary node (part local, part remote) so that each
+  // can descend into its own part. Unopened, it stands for all the particles
+  // under it and must be used once: the remote walk uses it, the local walk
+  // does not.
+  if(type == Boundary && !getKeep(Remote)){
+    state->nodeDiscarded(currentBucket->getKey(),node);
+    return 0;
+  }
+
   int computed = nodeBucketForce(node,currentBucket);
   state->nodeComputed(currentBucket,node->getKey());
   state->incrPartNodeInteractions(currentBucket->getKey(),computed);

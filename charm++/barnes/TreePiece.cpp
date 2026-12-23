@@ -159,6 +159,10 @@ void TreePiece::finishIteration(){
   myNumParticles = 0;
   numDecompMsgsRecvd = 0;
   decompMsgsRecvd.length() = 0;
+  // The key range is that of one iteration's particles: the DataManager
+  // sorts its local pieces by it and assigns them buckets up to largestKey.
+  smallestKey = ~Key(0);
+  largestKey = Key(0);
 
   iteration++;
 
