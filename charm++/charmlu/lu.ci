@@ -96,7 +96,6 @@ module lu {
           // Send out any pivot data owned by this chare
           serial "sendOutgoingPivots" {
             sendPendingPivots(msg);
-            CmiReference(UsrToEnv(msg));
           }
           // Wait for all incoming pivot data from this batch
           while (pendingIncomingPivots > 0) {
@@ -114,7 +113,7 @@ module lu {
           // Increment the batch tag to the next expected
           serial {
             pivotBatchTag += msg->numRowsProcessed;
-            CmiFree(UsrToEnv(msg));
+            delete msg;
           }
         }
       }
@@ -122,7 +121,7 @@ module lu {
       serial { thisProxy[thisIndex].pivotBatchDone(tag); }
     };
     // Indicate a set of rows which need to be swapped
-    entry [nokeep] void applyTrailingPivots(pivotSequencesMsg *msg);
+    entry void applyTrailingPivots(pivotSequencesMsg *msg);
     // Exchange pivot row contents
     entry void trailingPivotRowsSwap(pivotRowsMsg *msg);
     entry void pivotBatchDone(int tag);
@@ -170,7 +169,7 @@ module lu {
       }
       serial "abovediag_iteration_completed" { contribute(factorizationDone); }
       // Swallow excess pivots message broadcast to the entire array
-      while (true) { when applyTrailingPivots(pivotSequencesMsg *msg) { } }
+      while (true) { when applyTrailingPivots(pivotSequencesMsg *msg) serial { delete msg; } }
     };
     // Method for delivering triangular solve data
     entry void triangularSolve(blkMsg* m);
@@ -201,7 +200,7 @@ module lu {
           // Delayed update using the U segment from the prev activeCol iteration
           if (pendingUmsg) {
             updateLsubBlock(activeCol-1, pendingUmsg->data, 2);
-            dropRef(pendingUmsg);
+            delete pendingUmsg;
             pendingUmsg = NULL;
           }
           ownedPivotThisStep = false;
@@ -218,10 +217,10 @@ module lu {
                             &(mgr->setPrio(SEND_PIVOT_DATA, opts)));
             applySwap(pivotRow % blkSize, 0, data, b);
           }
-          when USegCompute(UMsg* anUmsg) serial { pendingUmsg = anUmsg; takeRef(pendingUmsg); }
+          when USegCompute(UMsg* anUmsg) serial { pendingUmsg = anUmsg; }
         }
         if (ownedPivotThisStep)
-          when USegCompute(UMsg* anUmsg) serial { pendingUmsg = anUmsg; takeRef(pendingUmsg); }
+          when USegCompute(UMsg* anUmsg) serial { pendingUmsg = anUmsg; }
         // Wait for the post-diagonal U segment from the original owner of the pivot row
         serial "below_recv_useg" {
           if (activeCol == 0) localScheduler->startedActivePanel();
@@ -230,7 +229,7 @@ module lu {
         }
       }
       serial "below_send_L" {
-        if (pendingUmsg) dropRef(pendingUmsg);
+        if (pendingUmsg) delete pendingUmsg;
         scheduleRightwardL();
         factored = true;
         localScheduler->factorizationDone(thisIndex);
@@ -247,7 +246,7 @@ module lu {
       }
       serial "belowdiag_iteration_completed" { contribute(factorizationDone); }
       // Swallow excess pivots message broadcast to the entire array
-      while (true) { when applyTrailingPivots(pivotSequencesMsg *msg) { } }
+      while (true) { when applyTrailingPivots(pivotSequencesMsg *msg) serial { delete msg; } }
     };
     // Indicate when this block has been used for remote calculations,
     // to let subsequent pivoting go ahead
@@ -377,7 +376,7 @@ module lu {
     // Pivot data to swap along with row index
     entry void pivotRowSwap(int rowIndex, int pivotRow, int len, const double data[len], double b);
     // U-Segment for the next computation
-    entry [nokeep] void USegCompute(UMsg* msg);
+    entry void USegCompute(UMsg* msg);
     // Using the U-Segment previously received, update the sub-block
     entry void updateSubBlock();
 
@@ -468,23 +467,27 @@ module lu {
                        CkCallback initialized, CkCallback factored, CkCallback solved) {
       when schedulerReady(CkReductionMsg *m) serial {
 	init(luCfg, _mgr, bs, initialized, factored, solved);
+	delete m;
       }
       when multicastRedns() {
         if (isOnDiagonal() || isBelowDiagonal()) {
           when prepareForPivotRedn(rednSetupMsg *msg) serial {
             mcastMgr = CProxy_CkMulticastMgr(msg->rednMgrGID).ckLocalBranch();
             CkGetSectionInfo(pivotCookie, msg);
+            delete msg;
           }
         }
         if (isBelowDiagonal()) {
           when prepareForRowBeforeDiag(rednSetupMsg *msg) serial {
             mcastMgr = CProxy_CkMulticastMgr(msg->rednMgrGID).ckLocalBranch();
             CkGetSectionInfo(rowBeforeCookie, msg);
+            delete msg;
           }
         } else if (isAboveDiagonal()) {
           when prepareForRowAfterDiag(rednSetupMsg *msg) serial {
             mcastMgr = CProxy_CkMulticastMgr(msg->rednMgrGID).ckLocalBranch();
             CkGetSectionInfo(rowAfterCookie, msg);
+            delete msg;
           }
         }
 	when dataReady() serial {
@@ -492,12 +495,12 @@ module lu {
 	}
       }
     };
-    entry [nokeep] void schedulerReady(CkReductionMsg *m);
+    entry void schedulerReady(CkReductionMsg *m);
     entry void dataReady();
-    entry [nokeep] void prepareForPivotRedn(rednSetupMsg *);
+    entry void prepareForPivotRedn(rednSetupMsg *);
     entry [nokeep] void prepareForActivePanel(rednSetupMsg *);
-    entry [nokeep] void prepareForRowBeforeDiag(rednSetupMsg *);
-    entry [nokeep] void prepareForRowAfterDiag(rednSetupMsg *);
+    entry void prepareForRowBeforeDiag(rednSetupMsg *);
+    entry void prepareForRowAfterDiag(rednSetupMsg *);
     entry void multicastRedns();
   };
 
