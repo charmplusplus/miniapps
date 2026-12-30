@@ -256,10 +256,26 @@ public:
 	}
 	
 	void validate(CkReductionMsg* msg) {
-		double *xVals = (double*) msg->getData();
 		// read input again
 		int m, nzl, numLocCols = totalColumns/nElements;
 		readInput(fileName, data, rowInd, colsInd, m, totalColumns, nzl);
+		// place each diagonal chare's x values by its index
+		vector<double> x(totalColumns);
+		int placed = 0;
+		for (CkReduction::setElement *e = (CkReduction::setElement*) msg->getData(); e != NULL; e = e->next()) {
+			int index;
+			memcpy(&index, e->data, sizeof(int));
+			int n = (e->dataSize - (int)sizeof(int))/(int)sizeof(double);
+			if (n == 0) continue;
+			if (index >= nElements || index*numLocCols + n > totalColumns)
+				CkAbort("triangularsolver: chare %d sent %d x values", index, n);
+			memcpy(&x[index*numLocCols], e->data + sizeof(int), n*sizeof(double));
+			placed += n;
+		}
+		if (placed != totalColumns)
+			CkAbort("triangularsolver: %d of %d x values arrived", placed, totalColumns);
+		delete msg;
+		double *xVals = x.data();
 		// keep track of 3 infinity norms
 		double maxX = 0, maxRowsum = 0, maxResult = 0;
 		// for each chare

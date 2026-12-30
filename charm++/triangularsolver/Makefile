@@ -20,3 +20,4 @@ sparse_solve.o: sparse_solve.C ColumnsSolve.h sparse_solve.decl.h MessagePool.h
 	$(CHARMC) -c sparse_solve.C
 test: all
 	$(call run, +p2 ./sparse_solve 2 ./nv_example.rcm)
+	$(call run, +p2 ./sparse_solve 4 ./nv_example.rcm)
