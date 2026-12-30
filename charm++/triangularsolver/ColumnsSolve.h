@@ -30,7 +30,6 @@ class ColumnsSolve : public CBase_ColumnsSolve
 	rowAttr* nextRow; // for nondiags
 	
 	bool finished, emptyNondiags, xvalGot;
-	xValMsg* xvalMsg;
 	
 	double *arrivedData;
 	int arrivedSize;
@@ -77,13 +76,6 @@ public:
 			restBelowRows = m_restBelowRows;
 			restBelowMaxCol = m_restBelowMaxCol;
 			nextRow = new rowAttr[firstBelowRows+restBelowRows];
-			if (!emptyNondiags) {
-				xvalMsg = new (nMyCols, 8*sizeof(int)) xValMsg;
-				*(int*)CkPriorityPtr(xvalMsg) = 0;
-				CkSetQueueing(xvalMsg, CK_QUEUEING_IFIFO);
-				delete[] xVal;
-				xVal = xvalMsg->xVal;
-			}
 			
 		} else nextRow = new rowAttr[nMyRows];
 		
@@ -246,7 +238,13 @@ public:
 			
 			if (!emptyNondiags) {
 				emptyNondiags = true; // don't send again!
-				// broadcast to other chares of column
+				// broadcast to other chares of column; the message is a copy,
+				// because a sent message belongs to the runtime and xVal is read
+				// again in sendResults()
+				xValMsg *xvalMsg = new (nMyCols, 8*sizeof(int)) xValMsg;
+				*(int*)CkPriorityPtr(xvalMsg) = 0;
+				CkSetQueueing(xvalMsg, CK_QUEUEING_IFIFO);
+				memcpy(xvalMsg->xVal, xVal, nMyCols*sizeof(double));
 				lowerSection.getXvals(xvalMsg);
 			}
 			if (belowNumDone==firstBelowRows+restBelowRows)
@@ -313,7 +311,15 @@ public:
 			finished = true;
 	}
 
+	// Each diagonal chare sends its index and its x values; a set reduction keeps
+	// the parts apart, because a reduction delivers them in no fixed order. The
+	// other chares hold no x values of their own and send their index only.
 	void sendResults() {
-		contribute(nMyCols*sizeof(double),xVal,CkReduction::concat, CkCallback(CkIndex_Main::validate(NULL), mainProxy));
+		int n = onDiagonalChare ? nMyCols : 0;
+		std::vector<char> part(sizeof(int) + n*sizeof(double));
+		int index = thisIndex;
+		memcpy(part.data(), &index, sizeof(int));
+		memcpy(part.data() + sizeof(int), xVal, n*sizeof(double));
+		contribute(part.size(), part.data(), CkReduction::set, CkCallback(CkIndex_Main::validate(NULL), mainProxy));
 	}
 };
