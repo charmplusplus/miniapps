@@ -69,8 +69,10 @@ public:
 		//	CProxy_BlockMap myMap=CProxy_BlockMap::ckNew();
 		CProxy_RRMap myMap=CProxy_RRMap::ckNew();
 
-		//Make a new array using that map
-		CkArrayOptions opts(nElements);
+		//Make a new array using that map. The array has no bounds: setupInput()
+		//inserts the off-diagonal chares at indices nElements and above.
+		CkArrayOptions opts;
+		opts.setNumInitial(nElements);
 		opts.setMap(myMap);
 		arr = CProxy_ColumnsSolve::ckNew(opts);
 		setupInput(fileName);
